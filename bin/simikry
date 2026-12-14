@@ -1,0 +1,153 @@
+#!/usr/bin/env php
+<?php
+// SPDX-License-Identifier: AGPL-3.0-or-later
+declare(strict_types=1);
+
+require dirname(__DIR__) . '/src/autoload.php';
+
+use Simikry\App;
+use Simikry\Arbeiter;
+use Simikry\Datenbank;
+use Simikry\Konfig;
+
+const HILFE = <<<TXT
+SIMIKRY – SMS-Gateway
+
+  simikry einrichten                     Datenbank anlegen oder auf den neuen Stand bringen
+  simikry mandant-anlegen NAME [GERAET]  Mandant anlegen, Zugangsdaten zeigen
+  simikry mandant-liste                  Mandanten zeigen (ohne Schlüssel)
+  simikry mandant-zugang KENNUNG         Zugangsdaten eines Mandanten zeigen
+  simikry mandant-schluessel-neu KENNUNG Schlüssel erneuern, alter wird ungültig
+  simikry mandant-sperren KENNUNG        Mandant sperren
+  simikry mandant-freigeben KENNUNG      Sperre aufheben
+  simikry zustand                        Geräte und Warteschlange
+  simikry arbeiter [--einmal]            Warteschlange abarbeiten (Dienst)
+  simikry version
+
+Konfiguration: /etc/simikry/simikry.ini oder Umgebungsvariable SIMIKRY_KONFIG.
+
+TXT;
+
+function zugang(App $app, array $mandant): void
+{
+    echo "Mandant:   {$mandant['name']} (Gerät {$mandant['geraet']})\n";
+    echo "Kennung:   {$mandant['kennung']}\n";
+    echo "\nTwilio-kompatible API\n";
+    echo "  AccountSid: AC{$mandant['kennung']}\n";
+    echo '  AuthToken:  ' . $app->mandanten->schluessel($mandant) . "\n";
+    echo "  Senden:     POST <Basis-URL>/2010-04-01/Accounts/AC{$mandant['kennung']}/Messages.json\n";
+}
+
+function kennung(array $argumente): string
+{
+    $kennung = strtolower($argumente[2] ?? '');
+    $kennung = str_starts_with($kennung, 'ac') ? substr($kennung, 2) : $kennung;
+    if (preg_match('/^[0-9a-f]{32}$/', $kennung) !== 1) {
+        fwrite(STDERR, "Kennung fehlt oder hat nicht 32 Hex-Zeichen.\n");
+        exit(2);
+    }
+    return $kennung;
+}
+
+$befehl = $argv[1] ?? 'hilfe';
+if (in_array($befehl, ['hilfe', '-h', '--help'], true)) {
+    echo HILFE;
+    exit(0);
+}
+if ($befehl === 'version') {
+    echo App::version() . "\n";
+    exit(0);
+}
+
+try {
+    $app = new App(Konfig::laden());
+} catch (Throwable $fehler) {
+    fwrite(STDERR, 'Fehler: ' . $fehler->getMessage() . "\n");
+    exit(1);
+}
+
+switch ($befehl) {
+    case 'einrichten':
+        echo 'Schema-Stand: ' . Datenbank::einrichten($app->pdo) . "\n";
+        break;
+
+    case 'mandant-anlegen':
+        $name = trim($argv[2] ?? '');
+        $geraet = $argv[3] ?? ($app->geraete->namen()[0] ?? '');
+        if ($name === '' || !$app->geraete->gibt($geraet)) {
+            fwrite(STDERR, "Aufruf: simikry mandant-anlegen NAME [GERAET]\nGeräte: "
+                . implode(', ', $app->geraete->namen()) . "\n");
+            exit(2);
+        }
+        zugang($app, $app->mandanten->anlegen($name, $geraet));
+        break;
+
+    case 'mandant-liste':
+        foreach ($app->mandanten->liste() as $mandant) {
+            printf(
+                "%s  %-8s  %-12s  %s\n",
+                $mandant['kennung'],
+                $mandant['aktiv'] ? 'aktiv' : 'gesperrt',
+                $mandant['geraet'],
+                $mandant['name'],
+            );
+        }
+        break;
+
+    case 'mandant-zugang':
+    case 'mandant-schluessel-neu':
+    case 'mandant-sperren':
+    case 'mandant-freigeben':
+        $kennung = kennung($argv);
+        if ($app->mandanten->finde($kennung) === null) {
+            fwrite(STDERR, "Mandant nicht gefunden.\n");
+            exit(1);
+        }
+        if ($befehl === 'mandant-schluessel-neu') {
+            $app->mandanten->schluesselErneuern($kennung);
+        } elseif ($befehl !== 'mandant-zugang') {
+            $app->mandanten->aktivSetzen($kennung, $befehl === 'mandant-freigeben');
+            echo $befehl === 'mandant-freigeben' ? "freigegeben\n" : "gesperrt\n";
+            break;
+        }
+        zugang($app, $app->mandanten->finde($kennung));
+        break;
+
+    case 'zustand':
+        echo 'Version ' . App::version() . ', Schema ' . Datenbank::stand($app->pdo) . "\n";
+        foreach ($app->geraete->namen() as $name) {
+            try {
+                $zustand = $app->geraete->treiber($name)->zustand();
+                echo "Gerät $name: " . ($zustand['online'] ? 'online' : 'nicht erreichbar')
+                    . ($zustand['betreiber'] !== null ? ', ' . $zustand['betreiber'] : '') . "\n";
+            } catch (Throwable $fehler) {
+                echo "Gerät $name: Fehler (" . $fehler->getMessage() . ")\n";
+            }
+        }
+        foreach ($app->warteschlange->zaehlung() as $status => $anzahl) {
+            echo "  $status: $anzahl\n";
+        }
+        break;
+
+    case 'arbeiter':
+        if (Datenbank::stand($app->pdo) !== Datenbank::aktuell()) {
+            fwrite(STDERR, "Datenbank nicht eingerichtet. Erst: simikry einrichten\n");
+            exit(1);
+        }
+        $arbeiter = new Arbeiter($app);
+        if (in_array('--einmal', $argv, true)) {
+            while ($arbeiter->runde() > 0) {
+            }
+            break;
+        }
+        if (function_exists('pcntl_signal')) {
+            pcntl_signal(SIGTERM, static fn () => $arbeiter->anhalten());
+            pcntl_signal(SIGINT, static fn () => $arbeiter->anhalten());
+        }
+        $arbeiter->lauf();
+        break;
+
+    default:
+        fwrite(STDERR, HILFE);
+        exit(2);
+}

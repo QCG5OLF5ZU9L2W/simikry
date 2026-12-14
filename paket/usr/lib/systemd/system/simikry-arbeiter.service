@@ -1,0 +1,26 @@
+[Unit]
+Description=SIMIKRY Arbeiter (Warteschlange, Versand, Statusmeldungen)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=simikry
+Group=simikry
+Environment=SIMIKRY_KONFIG=/etc/simikry/simikry.ini
+ExecStart=/usr/bin/simikry arbeiter
+Restart=on-failure
+RestartSec=5
+
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+ReadWritePaths=/var/lib/simikry
+
+[Install]
+WantedBy=multi-user.target

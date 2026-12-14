@@ -1,0 +1,19 @@
+#!/bin/sh
+# SPDX-License-Identifier: AGPL-3.0-or-later
+set -e
+
+if [ "$1" = "remove" ] || [ "$1" = "purge" ]; then
+    rm -f /etc/nginx/sites-enabled/simikry
+    if [ -d /run/systemd/system ]; then
+        systemctl daemon-reload || true
+        systemctl reload nginx.service >/dev/null 2>&1 || true
+        systemctl restart php8.6-fpm.service >/dev/null 2>&1 || true
+    fi
+fi
+if [ "$1" = "purge" ]; then
+    # Datenbank und Geheimnis gehen erst beim Purge verloren.
+    rm -rf /var/lib/simikry
+    rm -f /etc/simikry/geheimnis
+    rmdir /etc/simikry 2>/dev/null || true
+fi
+exit 0

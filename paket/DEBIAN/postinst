@@ -1,0 +1,37 @@
+#!/bin/sh
+# SPDX-License-Identifier: AGPL-3.0-or-later
+set -e
+
+if [ "$1" = "configure" ]; then
+    if ! getent passwd simikry >/dev/null; then
+        adduser --system --group --home /var/lib/simikry --no-create-home --quiet simikry
+    fi
+    install -d -o simikry -g simikry -m 0750 /var/lib/simikry
+
+    # Geheimnis, aus dem die Schlüssel der Mandanten abgeleitet werden. Nur einmal anlegen.
+    if [ ! -s /etc/simikry/geheimnis ]; then
+        (umask 077; head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > /etc/simikry/geheimnis)
+    fi
+    chown root:simikry /etc/simikry/geheimnis
+    chmod 0640 /etc/simikry/geheimnis
+
+    runuser -u simikry -- /usr/bin/simikry einrichten >/dev/null
+
+    # Beim ersten Einrichten die nginx-Seite einschalten (lauscht nur auf 127.0.0.1:8750).
+    if [ -z "$2" ] && [ -d /etc/nginx/sites-enabled ] && [ ! -e /etc/nginx/sites-enabled/simikry ]; then
+        ln -s ../sites-available/simikry /etc/nginx/sites-enabled/simikry
+    fi
+
+    if [ -d /run/systemd/system ]; then
+        systemctl daemon-reload
+        systemctl restart php8.6-fpm.service || true
+        if nginx -t >/dev/null 2>&1; then
+            systemctl reload nginx.service || true
+        else
+            echo "simikry: nginx-Konfiguration fehlerhaft, nginx nicht neu geladen." >&2
+        fi
+        systemctl enable simikry-arbeiter.service >/dev/null || true
+        systemctl restart simikry-arbeiter.service || true
+    fi
+fi
+exit 0

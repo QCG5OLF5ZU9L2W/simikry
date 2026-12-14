@@ -1,0 +1,3 @@
+/etc/simikry/simikry.ini
+/etc/nginx/sites-available/simikry
+/etc/php/8.6/fpm/pool.d/simikry.conf

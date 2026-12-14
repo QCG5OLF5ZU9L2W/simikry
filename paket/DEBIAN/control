@@ -1,0 +1,12 @@
+Package: simikry
+Version: @VERSION@
+Section: net
+Priority: optional
+Architecture: all
+Depends: php8.6-fpm, php8.6-cli, php8.6-sqlite3, php8.6-curl, php8.6-mbstring, nginx, adduser
+Maintainer: SIMIKRY <simikry@invalid>
+Homepage: https://github.com/QCG5OLF5ZU9L2W/simikry
+Description: SMS-Gateway zum Selbstbetrieb mit anbieterkompatiblen Schnittstellen
+ SIMIKRY nimmt SMS über Schnittstellen entgegen, die denen großer Anbieter
+ nachgebildet sind (zuerst Twilio-kompatibel), und versendet sie über eigene
+ Endgeräte. Bestehende Clients ändern nur Basis-URL und Zugangsdaten.
