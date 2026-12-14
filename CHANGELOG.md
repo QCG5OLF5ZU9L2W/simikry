@@ -30,3 +30,5 @@ Abweichungen und Grenzen:
 - Paket und Installer sind gebaut und im Inhalt geprüft, aber auf keinem
   Debian-System installiert worden.
 - `LICENSE` enthält noch nicht den vollen Lizenztext.
+  Nachtrag 2026-12-14: `LICENSE` enthält jetzt den vollen Text der AGPL-3.0
+  (aus der Lizenzvorlage von GitHub, 661 Zeilen).
